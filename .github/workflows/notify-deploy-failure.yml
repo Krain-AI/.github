@@ -1,0 +1,56 @@
+name: Notify deploy failure
+
+# Reusable workflow: pings Telegram the instant a deploy job fails.
+# Call it from any repo's deploy workflow as a failure handler:
+#
+#   notify-failure:
+#     needs: deploy            # the job that does the actual deploy
+#     if: failure()
+#     uses: Krain-AI/.github/.github/workflows/notify-deploy-failure.yml@main
+#     secrets: inherit
+#
+# Requires org secrets TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (visibility: all).
+
+on:
+  workflow_call:
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Resolve failed step and send Telegram alert
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          ACTOR: ${{ github.actor }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          set -euo pipefail
+          RUN_URL="${SERVER_URL}/${REPO}/actions/runs/${RUN_ID}"
+
+          # Which job/step actually failed (best-effort; never block the alert).
+          FAILED="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs" \
+            --jq '[.jobs[] | select(.conclusion=="failure") | "\(.name) > \([.steps[] | select(.conclusion=="failure") | .name][0] // "?")"][0] // "unknown"' \
+            2>/dev/null || echo "unknown")"
+
+          COMMIT_MSG="$(gh api "repos/${REPO}/commits/${SHA}" --jq '.commit.message' 2>/dev/null | head -1 || echo "")"
+
+          TEXT="🔴 Deploy failed — ${REPO}
+          step: ${FAILED}
+          commit: ${SHA:0:7} (${REF}) by ${ACTOR}
+          ${COMMIT_MSG}
+          ${RUN_URL}"
+
+          curl -sS --max-time 25 -X POST \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode chat_id="${TELEGRAM_CHAT_ID}" \
+            --data-urlencode text="${TEXT}" \
+            --data disable_web_page_preview=true
