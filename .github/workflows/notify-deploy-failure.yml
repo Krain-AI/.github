@@ -17,9 +17,11 @@ on:
 jobs:
   notify:
     runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
+    # NOTE: intentionally declares no `permissions:` block. A reusable workflow
+    # cannot request more than its caller grants, and a mismatch fails the WHOLE
+    # run at startup (not just this job). By requesting nothing we inherit the
+    # caller's token: if it has `actions: read` we resolve the failed step name,
+    # otherwise we degrade to "unknown" and still send the alert. Never breaks a deploy.
     steps:
       - name: Resolve failed step and send Telegram alert
         env:
